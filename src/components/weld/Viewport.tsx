@@ -159,8 +159,15 @@ export function Viewport({
           type="button"
           className="btn"
           onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId);
+            e.preventDefault();
+            e.stopPropagation();
             weldInput.btnCloser = true;
+            weldInput.nudge -= 0.62;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              /* ignore */
+            }
           }}
           onPointerUp={() => {
             weldInput.btnCloser = false;
@@ -175,8 +182,15 @@ export function Viewport({
           type="button"
           className="btn"
           onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId);
+            e.preventDefault();
+            e.stopPropagation();
             weldInput.btnFarther = true;
+            weldInput.nudge += 0.62;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              /* ignore */
+            }
           }}
           onPointerUp={() => {
             weldInput.btnFarther = false;

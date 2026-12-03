@@ -90,20 +90,26 @@ export class HeatMap {
       let b = this.base[i * 3 + 2];
       if (h > 0.02) {
         const hot = Math.min(1, h);
-        r += (255 - r) * Math.min(1, hot * 0.9);
-        g += (170 - g) * Math.min(1, hot * 0.65);
-        b += (70 - b) * Math.min(1, hot * 0.45);
-        if (h > 0.75) {
-          const w = Math.min(1, (h - 0.75) * 1.4);
+        if (hot < 0.4) {
+          const k = hot / 0.4;
+          r = r * (1 - k * 0.55) + 176 * k * 0.55;
+          g = g * (1 - k * 0.4) + 112 * k * 0.4;
+          b = b * (1 - k * 0.25) + 64 * k * 0.25;
+        }
+        r += (255 - r) * Math.min(1, hot * 0.85);
+        g += (148 - g) * Math.min(1, hot * 0.55);
+        b += (36 - b) * Math.min(1, hot * 0.3);
+        if (h > 0.7) {
+          const w = Math.min(1, (h - 0.7) * 1.6);
           r += (255 - r) * w;
-          g += (244 - g) * w;
-          b += (210 - b) * w;
+          g += (236 - g) * w;
+          b += (190 - b) * w;
         }
       }
       const o = i * 4;
-      data[o] = r;
-      data[o + 1] = g;
-      data[o + 2] = b;
+      data[o] = Math.max(0, Math.min(255, r));
+      data[o + 1] = Math.max(0, Math.min(255, g));
+      data[o + 2] = Math.max(0, Math.min(255, b));
       data[o + 3] = 255;
     }
     this.ctx.putImageData(this.img, 0, 0);

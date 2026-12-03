@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { QUIZ, type Question } from "@/lib/weld/data";
 
+const ROUND = 14;
+
 function shuffle(list: Question[]) {
   const a = [...list];
   for (let i = a.length - 1; i > 0; i--) {
@@ -15,6 +17,12 @@ function shuffle(list: Question[]) {
   return a;
 }
 
+function deal(list: Question[]) {
+  const fast = shuffle(list.filter((q) => q.fast));
+  const rest = shuffle(list.filter((q) => !q.fast));
+  return shuffle([...fast.slice(0, 2), ...rest]).slice(0, ROUND);
+}
+
 export function QuizPanel({ onBest }: { onBest: (score: number, total: number) => void }) {
   const [round, setRound] = useState(0);
   return <QuizRound key={round} onBest={onBest} onRetry={() => setRound((n) => n + 1)} />;
@@ -27,7 +35,7 @@ function QuizRound({
   onBest: (score: number, total: number) => void;
   onRetry: () => void;
 }) {
-  const [order] = useState(() => shuffle(QUIZ));
+  const [order] = useState(() => deal(QUIZ));
   const [idx, setIdx] = useState(0);
   const [score, setScore] = useState(0);
   const [picked, setPicked] = useState<number | null>(null);

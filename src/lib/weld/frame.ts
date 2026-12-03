@@ -19,21 +19,33 @@ export type Frame = {
 
 const HALF_ACROSS = GAP / 2 + PLATE_D;
 
+export function viewFamily(pos: Position): "1G" | "2G" | "3G" | "4G" {
+  if (pos === "1G" || pos === "1F") return "1G";
+  if (pos === "2G" || pos === "2F") return "2G";
+  if (pos === "3G" || pos === "3F") return "3G";
+  return "4G";
+}
+
+export function isFillet(pos: Position) {
+  return pos.endsWith("F");
+}
+
 export function makeFrame(pos: Position): Frame {
   const along = new THREE.Vector3(1, 0, 0);
   const normal = new THREE.Vector3(0, 1, 0);
-  const origin = new THREE.Vector3(-JOINT_L / 2, TABLE_TOP + THICK, 0);
+  const origin = new THREE.Vector3(-JOINT_L / 2, TABLE_TOP + (isFillet(pos) ? 0.058 : THICK), 0);
+  const view = viewFamily(pos);
 
-  if (pos === "2G") {
+  if (view === "2G") {
     normal.set(0, 0, 1);
-    origin.set(-JOINT_L / 2, TABLE_TOP + HALF_ACROSS, 0);
-  } else if (pos === "3G") {
+    origin.set(-JOINT_L / 2, TABLE_TOP + (pos === "2F" ? 0.1 : HALF_ACROSS), 0);
+  } else if (view === "3G") {
     along.set(0, 1, 0);
     normal.set(0, 0, 1);
     origin.set(0, TABLE_TOP + PLATE_INSET, 0);
-  } else if (pos === "4G") {
+  } else if (view === "4G") {
     normal.set(0, -1, 0);
-    origin.set(-JOINT_L / 2, 1.52, 0);
+    origin.set(-JOINT_L / 2, pos === "4F" ? 1.46 : 1.52, 0);
   }
 
   const across = new THREE.Vector3().crossVectors(along, normal).normalize();
@@ -43,7 +55,8 @@ export function makeFrame(pos: Position): Frame {
 export type CamMode = "work" | "side" | "detail";
 
 export function placeCamera(frame: Frame, mode: CamMode, want: THREE.Vector3, tgt: THREE.Vector3) {
-  const { origin, along, pos, L } = frame;
+  const { origin, along, L } = frame;
+  const pos = viewFamily(frame.pos);
   tgt.copy(origin).addScaledVector(along, L * 0.5);
 
   if (pos === "1G") want.set(tgt.x - 0.02, tgt.y + 0.4, tgt.z + 0.5);

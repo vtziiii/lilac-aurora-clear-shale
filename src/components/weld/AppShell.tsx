@@ -5,7 +5,10 @@ import {
   LEVEL_TIER,
   LEVELS,
   POS_LABEL,
+  POS_SHORT,
+  POSITIONS,
   PROCESSES,
+  QUIZ,
   SCENARIOS,
   freshSettings,
   isLocked,
@@ -53,9 +56,10 @@ export function AppShell() {
     });
   }, [settings.proc, settings.level]);
 
-  const onBest = useCallback((score: number) => {
+  const onBest = useCallback((score: number, total: number) => {
+    const pct = Math.round((score / Math.max(1, total)) * 100);
     setProgress((prev) => {
-      const copy = { ...prev, quiz: Math.max(prev.quiz || 0, score) };
+      const copy = { ...prev, quizPct: Math.max(prev.quizPct || 0, pct) };
       saveProgress(copy);
       return copy;
     });
@@ -101,7 +105,8 @@ export function AppShell() {
 
         {tab === "quiz" ? (
           <p className="help">
-            Decisões rápidas têm 8 segundos. Melhor série: {progress.quiz || 0}/{12}.
+            Cada série sorteia 14 de {QUIZ.length}. Decisões rápidas têm 8 segundos. Melhor:{" "}
+            {progress.quizPct || 0}%.
           </p>
         ) : (
           <>
@@ -185,6 +190,34 @@ export function AppShell() {
                   </dl>
                   <p className="help">Melhor neste módulo: {best || "—"} · aprove com 70.</p>
                 </>
+              ) : null}
+            </section>
+
+            <section className="panel">
+              <h2>Posição da peça</h2>
+              <p className="help">
+                Troca em qualquer momento, com ou sem arco. A nota deste módulo usa o tempo de arco em{" "}
+                {scenario?.pos ?? "1G"}.
+              </p>
+              <div className="pos-grid">
+                {POSITIONS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    className={settings.pos === p ? "btn on" : "btn"}
+                    onClick={() => setSettings((s) => ({ ...s, pos: p }))}
+                  >
+                    {p}
+                    <small>{POS_SHORT[p]}</small>
+                  </button>
+                ))}
+              </div>
+              {scenario ? (
+                <p className={settings.pos === scenario.pos ? "ok" : "bad"}>
+                  {settings.pos === scenario.pos
+                    ? `Na posição da EPS (${scenario.pos} · ${POS_LABEL[scenario.pos]}).`
+                    : `EPS pede ${scenario.pos}. Agora: ${settings.pos}.`}
+                </p>
               ) : null}
             </section>
 
@@ -301,9 +334,11 @@ export function AppShell() {
                 <br />
                 2. <b>Iniciar</b> e segure o ponteiro sobre a junta tracejada, do marcador âmbar até o fim.
                 <br />
-                3. <b>W</b> aproxima a tocha, <b>S</b> afasta. Mantenha o arco na faixa verde.
+                3. <b>W</b> ou <b>Aproximar</b> encurta o arco; <b>S</b> ou <b>Afastar</b> aumenta. Um toque já move; segure para ir mais longe. Mantenha a faixa verde.
                 <br />
-                4. Velocidade constante. A posição 4G puxa o arco para longe.
+                4. A posição (1G a 4F) pode mudar a qualquer momento. Para a nota, solde na posição da EPS.
+                <br />
+                5. O tempo ideal fica perto da meta — rápido demais também perde ponto. 4G e 4F puxam o arco para longe.
               </p>
               {settings.level > 0 && isLocked(progress, settings.proc, settings.level) ? (
                 <p className="help">
@@ -355,7 +390,7 @@ export function AppShell() {
 function ResultCard({ result, nextOpen }: { result: WeldResult; nextOpen: boolean }) {
   const rows = [
     ["Tempo", result.tempo, result.weights.tempo, `${result.t.toFixed(1)} s / meta ${result.goal} s`],
-    ["Erros", result.erros, result.weights.erros, `${result.losses} perdas · ${result.sticks} colagens`],
+    ["Erros", result.erros, result.weights.erros, `${result.losses} perdas · ${result.sticks} colagens · arco na faixa ${Math.round(result.arco)}%`],
     [
       "Cordão",
       result.cordao,
