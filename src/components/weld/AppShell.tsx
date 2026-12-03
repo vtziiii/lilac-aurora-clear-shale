@@ -1,9 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { Flame, Lock } from "lucide-react";
+import { Flame } from "lucide-react";
 import {
   GASES,
-  LEVEL_TIER,
-  LEVELS,
   POS_LABEL,
   POS_SHORT,
   POSITIONS,
@@ -11,7 +9,6 @@ import {
   QUIZ,
   SCENARIOS,
   freshSettings,
-  isLocked,
   loadProgress,
   saveProgress,
   type ProcessId,
@@ -41,20 +38,20 @@ export function AppShell() {
     setReady(true);
   }, []);
 
-  const scenario = SCENARIOS[settings.proc][settings.level];
+  const scenario = SCENARIOS[settings.proc][0];
   const lockedRun = phase === "running";
 
   const onFinish = useCallback((next: WeldResult) => {
     setResult(next);
     setPhase("done");
     setProgress((prev) => {
-      const key = settings.proc + settings.level;
+      const key = settings.proc;
       const copy = { ...prev };
       if (next.total > (copy[key] || 0)) copy[key] = next.total;
       saveProgress(copy);
       return copy;
     });
-  }, [settings.proc, settings.level]);
+  }, [settings.proc]);
 
   const onBest = useCallback((score: number, total: number) => {
     const pct = Math.round((score / Math.max(1, total)) * 100);
@@ -72,15 +69,7 @@ export function AppShell() {
     setCamMode("work");
   };
 
-  const selectLevel = (level: number) => {
-    if (isLocked(progress, settings.proc, level)) return;
-    setSettings(freshSettings(settings.proc, level));
-    setPhase("setup");
-    setResult(null);
-    setCamMode("work");
-  };
-
-  const best = progress[settings.proc + settings.level] || 0;
+  const best = progress[settings.proc] || 0;
 
   return (
     <main className="app">
@@ -124,27 +113,7 @@ export function AppShell() {
                   ))}
                 </select>
               </label>
-              <label className="field">
-                <span>Módulo</span>
-                <select
-                  value={settings.level}
-                  disabled={lockedRun}
-                  onChange={(e) => selectLevel(Number(e.target.value))}
-                >
-                  {LEVELS.map((name, i) => {
-                    const lock = isLocked(progress, settings.proc, i);
-                    const hi = progress[settings.proc + i] || 0;
-                    return (
-                      <option key={name} value={i} disabled={lock}>
-                        {name} · {LEVEL_TIER[i]}
-                        {hi ? ` · melhor ${hi}` : ""}
-                        {lock ? " · bloqueado" : ""}
-                      </option>
-                    );
-                  })}
-                </select>
-              </label>
-              {isLocked(progress, settings.proc, settings.level) ? null : scenario ? (
+              {scenario ? (
                 <>
                   <p className="note">
                     <b>{scenario.mat}</b>
@@ -188,7 +157,7 @@ export function AppShell() {
                       </div>
                     )}
                   </dl>
-                  <p className="help">Melhor neste módulo: {best || "—"} · aprove com 70.</p>
+                  <p className="help">Melhor neste processo: {best || "—"} · aprove com 70.</p>
                 </>
               ) : null}
             </section>
@@ -196,7 +165,7 @@ export function AppShell() {
             <section className="panel">
               <h2>Posição da peça</h2>
               <p className="help">
-                Troca em qualquer momento, com ou sem arco. A nota deste módulo usa o tempo de arco em{" "}
+                Troca em qualquer momento, com ou sem arco. A nota usa o tempo de arco em{" "}
                 {scenario?.pos ?? "1G"}.
               </p>
               <div className="pos-grid">
@@ -340,14 +309,9 @@ export function AppShell() {
                 <br />
                 5. O tempo ideal fica perto da meta — rápido demais também perde ponto. 4G e 4F puxam o arco para longe.
               </p>
-              {settings.level > 0 && isLocked(progress, settings.proc, settings.level) ? (
-                <p className="help">
-                  <Lock size={14} /> Módulo bloqueado até 70 no anterior.
-                </p>
-              ) : null}
             </section>
 
-            {result ? <ResultCard result={result} nextOpen={settings.level < 2 && result.passed} /> : null}
+            {result ? <ResultCard result={result} /> : null}
 
             <button
               type="button"
@@ -387,7 +351,7 @@ export function AppShell() {
   );
 }
 
-function ResultCard({ result, nextOpen }: { result: WeldResult; nextOpen: boolean }) {
+function ResultCard({ result }: { result: WeldResult }) {
   const rows = [
     ["Tempo", result.tempo, result.weights.tempo, `${result.t.toFixed(1)} s / meta ${result.goal} s`],
     ["Erros", result.erros, result.weights.erros, `${result.losses} perdas · ${result.sticks} colagens · arco na faixa ${Math.round(result.arco)}%`],
@@ -408,7 +372,6 @@ function ResultCard({ result, nextOpen }: { result: WeldResult; nextOpen: boolea
       </div>
       <p className={result.passed ? "ok" : "bad"}>
         {result.passed ? "Aprovado" : "Abaixo de 70 — refaça o passe"}
-        {nextOpen ? " · módulo seguinte liberado" : ""}
       </p>
       {rows.map(([name, value, weight, detail]) => (
         <div key={name} className="note">

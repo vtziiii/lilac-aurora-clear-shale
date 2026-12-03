@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject, type RefObject } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Line } from "@react-three/drei";
-import { EffectComposer, Bloom } from "@react-three/postprocessing";
+import { EffectComposer, Bloom, SSAO } from "@react-three/postprocessing";
 import * as THREE from "three";
 import {
   POS_LABEL,
@@ -28,6 +28,7 @@ import { makeFrame } from "@/lib/weld/frame";
 import { HeatMap } from "@/lib/weld/heat";
 import { arcCloser, arcFarther, weldInput } from "@/lib/weld/input";
 import { arcDrift, evaluate, rangeMid, regulation, type RegLine, type WeldResult } from "@/lib/weld/score";
+import { migHandle, migNeck, migNozzle, stickGrip, stickHead, tigBody, tigCup } from "@/lib/weld/torch-geo";
 
 const MAX_BEADS = 1600;
 const MAX_RINGS = 720;
@@ -325,7 +326,7 @@ export function WeldWorld({
   hud: MutableRefObject<HudApi>;
   onFinish: (result: WeldResult) => void;
 }) {
-  const scenario = SCENARIOS[settings.proc][settings.level];
+  const scenario = SCENARIOS[settings.proc][0];
   const frame = useMemo(() => makeFrame(settings.pos), [settings.pos]);
   const heat = useMemo(() => new HeatMap(), []);
   const glowTex = useMemo(() => {
@@ -369,6 +370,7 @@ export function WeldWorld({
   const hemi = useRef<THREE.HemisphereLight>(null);
   const amb = useRef<THREE.AmbientLight>(null);
   const arcLight = useRef<THREE.PointLight>(null);
+  const bounce = useRef<THREE.PointLight>(null);
   const sparkGeo = useMemo(() => {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(MAX_SPARKS * 3), 3));
@@ -741,7 +743,7 @@ export function WeldWorld({
     const dt = Math.min(delta, 0.05);
     const f = frameRef.current;
     const set = settingsRef.current;
-    const sc = SCENARIOS[set.proc][set.level];
+    const sc = SCENARIOS[set.proc][0];
     const st = run.current;
     const phaseNow = phaseRef.current;
 
@@ -1107,23 +1109,41 @@ export function WeldWorld({
       arcLight.current.intensity = weldingVis ? hot + Math.random() * 1.8 : 0;
       arcLight.current.color.set(set.proc === "Eletrodo Revestido" ? "#ffb15a" : "#d7ecff");
     }
+    if (bounce.current) {
+      bounce.current.position.copy(v.pool).addScaledVector(f.normal, 0.04);
+      bounce.current.color.set(set.proc === "Eletrodo Revestido" ? "#ff7a32" : "#b7d6ff");
+      bounce.current.intensity = weldingVis ? (set.proc === "Eletrodo Revestido" ? 2.1 : 1.15) : 0;
+    }
 
     const dim = weldingVis ? 0.62 : 1;
-    if (spot.current) spot.current.intensity = 80 * dim;
-    if (hemi.current) hemi.current.intensity = 0.55 * dim;
-    if (amb.current) amb.current.intensity = 0.22 * dim;
+    if (spot.current) spot.current.intensity = 64 * dim;
+    if (hemi.current) hemi.current.intensity = 0.16 * dim;
+    if (amb.current) amb.current.intensity = 0.05 * dim;
     gl.toneMappingExposure = weldingVis ? 0.78 : 1.05;
 
-    const outlet = v.aim.set(-0.78, 0.72, 0.28);
+    const outlet = v.aim.set(-1.05, 0.55, 0.35);
+    if (torch.current) {
+      torch.current.updateMatrixWorld(true);
+      const grip =
+        set.proc === "TIG"
+          ? v.want.set(0, 0.15, -0.074)
+          : set.proc === "MIG/MAG"
+            ? v.want.set(0, 0.158, -0.016)
+            : v.want.set(0, -0.078, -0.02);
+      v.hit.copy(grip);
+      torch.current.localToWorld(v.hit);
+    } else {
+      v.hit.copy(v.tip);
+    }
     const posAttr = cable.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < 8; i++) {
       const t = i / 7;
-      const sag = Math.sin(Math.PI * t) * 0.16;
+      const sag = Math.sin(Math.PI * t) * 0.18;
       posAttr.setXYZ(
         i,
-        outlet.x + (v.tip.x - outlet.x) * t,
-        outlet.y + (v.tip.y - outlet.y) * t - sag,
-        outlet.z + (v.tip.z - outlet.z) * t,
+        outlet.x + (v.hit.x - outlet.x) * t,
+        outlet.y + (v.hit.y - outlet.y) * t - sag,
+        outlet.z + (v.hit.z - outlet.z) * t,
       );
     }
     posAttr.needsUpdate = true;
@@ -1238,7 +1258,7 @@ export function WeldWorld({
     if (st.ringN > 1) ribbon.computeVertexNormals();
     let filled = 0;
     for (let i = 0; i < st.bins.length; i++) filled += st.bins[i];
-    const result = evaluate(sc, set.level, set, {
+    const result = evaluate(sc, 0, set, {
       t: st.t,
       losses: st.losses,
       sticks: st.sticks,
@@ -1267,23 +1287,26 @@ export function WeldWorld({
 
   return (
     <>
-      <color attach="background" args={["#1a1814"]} />
-      <fog attach="fog" args={["#1a1814", 4.5, 11]} />
-      <ambientLight ref={amb} intensity={0.22} />
-      <hemisphereLight ref={hemi} args={["#d5dde6", "#3a332c", 0.55]} />
+      <color attach="background" args={["#12161a"]} />
+      <fog attach="fog" args={["#12161a", 5.5, 13]} />
+      <ambientLight ref={amb} intensity={0.05} />
+      <hemisphereLight ref={hemi} args={["#c9d4e0", "#3a342c", 0.16]} />
       <spotLight
         ref={spot}
-        position={[1.5, 2.5, 1.3]}
-        angle={0.62}
-        penumbra={0.65}
-        intensity={80}
-        color={"#fff1dd"}
+        position={[0.4, 2.6, 1.1]}
+        angle={0.7}
+        penumbra={0.75}
+        intensity={64}
+        color={"#fff6e8"}
         castShadow
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
         shadow-bias={-0.0004}
       />
+      <pointLight position={[-1.4, 1.7, -0.6]} intensity={6} color={"#ffd7a8"} distance={4.5} decay={2} />
       <pointLight ref={arcLight} color={"#d7ecff"} intensity={0} distance={1.3} decay={2} />
+      <pointLight ref={bounce} color={"#ffb27a"} intensity={0} distance={0.55} decay={2} />
+      <ShopProbe />
 
       <Shop pos={settings.pos} screen={screen} gasTex={gasTex} />
 
@@ -1390,11 +1413,81 @@ export function WeldWorld({
       <instancedMesh ref={dropsMesh} args={[dropGeo, dropMat, 20]} frustumCulled={false} />
       <primitive object={cable} />
 
-      <EffectComposer multisampling={0}>
+      <EffectComposer multisampling={0} enableNormalPass>
+        <SSAO
+          intensity={1.6}
+          radius={18}
+          luminanceInfluence={0.55}
+          bias={0.04}
+          samples={11}
+          resolutionScale={0.6}
+        />
         <Bloom luminanceThreshold={0.82} mipmapBlur intensity={0.72} />
       </EffectComposer>
     </>
   );
+}
+
+function ShopProbe() {
+  const { gl, scene } = useThree();
+  useLayoutEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const room = new THREE.Scene();
+    const geos: THREE.BufferGeometry[] = [];
+    const mats: THREE.Material[] = [];
+    const add = (mesh: THREE.Mesh) => {
+      geos.push(mesh.geometry);
+      const material = mesh.material;
+      if (Array.isArray(material)) mats.push(...material);
+      else mats.push(material);
+      room.add(mesh);
+    };
+    const shell = new THREE.Mesh(
+      new THREE.BoxGeometry(8, 4.2, 8),
+      new THREE.MeshStandardMaterial({ color: "#2c333a", roughness: 0.92, metalness: 0.08, side: THREE.BackSide }),
+    );
+    shell.position.y = 1.7;
+    add(shell);
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(8, 8),
+      new THREE.MeshStandardMaterial({ color: "#4a525a", roughness: 0.42, metalness: 0.55 }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    add(floor);
+    const win = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.7), new THREE.MeshBasicMaterial({ color: "#ffc48a" }));
+    win.position.set(2.1, 2.3, -3.95);
+    add(win);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.06, 0.18), new THREE.MeshBasicMaterial({ color: "#fff6e4" }));
+    lamp.position.set(0.1, 3.5, 0.3);
+    add(lamp);
+    room.add(new THREE.AmbientLight("#9aa7b2", 0.35));
+    const key = new THREE.PointLight("#fff3df", 12, 12, 2);
+    key.position.set(0.2, 3.4, 0.4);
+    room.add(key);
+    const warm = new THREE.PointLight("#ff9a55", 5, 10, 2);
+    warm.position.set(2, 2.1, -3.2);
+    room.add(warm);
+
+    let env: THREE.WebGLRenderTarget | null = null;
+    const prevEnv = scene.environment;
+    const prevInt = scene.environmentIntensity;
+    try {
+      env = pmrem.fromScene(room, 0.04);
+      scene.environment = env.texture;
+      scene.environmentIntensity = 0.72;
+    } catch {
+      env = null;
+    }
+    return () => {
+      scene.environment = prevEnv;
+      scene.environmentIntensity = prevInt;
+      env?.dispose();
+      pmrem.dispose();
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    };
+  }, [gl, scene]);
+  return null;
 }
 
 function filledCount(st: Run) {
@@ -1415,19 +1508,6 @@ function TorchModel({
   const tex = useMemo(() => {
     const copper = brushedMetal("#c47a3a", 0.14);
     const steel = brushedMetal("#d5dbe0", 0.16);
-    const brass = brushedMetal("#d4b06a", 0.1);
-    const ceramic = canvasTex(128, 128, (ctx, w, h) => {
-      ctx.fillStyle = "#f3ead8";
-      ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 90; i++) {
-        ctx.fillStyle = Math.random() > 0.5 ? "#e4d3b8" : "#faf6ee";
-        ctx.globalAlpha = 0.45;
-        ctx.beginPath();
-        ctx.arc(Math.random() * w, Math.random() * h, 1 + Math.random() * 2.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-    });
     const flux = canvasTex(64, 256, (ctx, w, h) => {
       ctx.fillStyle = "#6d675c";
       ctx.fillRect(0, 0, w, h);
@@ -1438,147 +1518,116 @@ function TorchModel({
         ctx.bezierCurveTo(Math.random() * w, h * 0.3, Math.random() * w, h * 0.6, Math.random() * w, h);
         ctx.stroke();
       }
-      ctx.fillStyle = "rgba(150,140,124,0.35)";
-      for (let y = 0; y < h; y += 18) ctx.fillRect(0, y, w, 2);
     });
-    const grip = canvasTex(128, 128, (ctx, w, h) => {
-      ctx.fillStyle = "#121418";
-      ctx.fillRect(0, 0, w, h);
-      for (let y = 0; y < h; y += 7) {
-        ctx.fillStyle = y % 14 === 0 ? "#2c333b" : "#0c0e11";
-        ctx.fillRect(0, y, w, 3);
-      }
-    });
-    return { copper, steel, brass, ceramic, flux, grip };
+    return { copper, steel, flux };
   }, []);
+
+  const geo = useMemo(() => {
+    if (proc === "TIG") return { body: tigBody(), cup: tigCup(), neck: null, handle: null, nozzle: null, head: null, grip: null };
+    if (proc === "MIG/MAG") return { body: null, cup: null, neck: migNeck(), handle: migHandle(), nozzle: migNozzle(), head: null, grip: null };
+    return { body: null, cup: null, neck: null, handle: null, nozzle: null, head: stickHead(), grip: stickGrip() };
+  }, [proc]);
 
   useEffect(() => {
     const bag = tex;
     return () => {
       bag.copper.dispose();
       bag.steel.dispose();
-      bag.brass.dispose();
-      bag.ceramic.dispose();
       bag.flux.dispose();
-      bag.grip.dispose();
     };
   }, [tex]);
 
-  if (proc === "TIG") {
+  useEffect(() => {
+    const bag = geo;
+    return () => {
+      bag.body?.dispose();
+      bag.cup?.dispose();
+      bag.neck?.dispose();
+      bag.handle?.dispose();
+      bag.nozzle?.dispose();
+      bag.head?.dispose();
+      bag.grip?.dispose();
+    };
+  }, [geo]);
+
+  if (proc === "TIG" && geo.body && geo.cup) {
     return (
       <>
-        <mesh position={[0, 0, -0.012]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.0105, 0.0122, 0.022, 28]} />
-          <meshStandardMaterial map={tex.ceramic} color={"#f4e6d4"} roughness={0.78} metalness={0.02} />
+        <mesh geometry={geo.body}>
+          <meshStandardMaterial color={"#1c1e22"} roughness={0.48} metalness={0.22} />
         </mesh>
-        <mesh position={[0, 0, -0.0012]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.0112, 0.0102, 0.0032, 28]} />
-          <meshStandardMaterial map={tex.ceramic} color={"#efe0d2"} roughness={0.62} metalness={0.05} />
+        <mesh geometry={geo.cup} rotation={[Math.PI / 2, 0, 0]}>
+          <meshStandardMaterial color={"#e7a8c8"} roughness={0.4} metalness={0.06} side={THREE.DoubleSide} />
         </mesh>
-        <mesh position={[0, 0, -0.023]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.0066, 0.0076, 0.01, 20]} />
-          <meshPhysicalMaterial map={tex.copper} metalness={1} roughness={0.22} clearcoat={0.45} clearcoatRoughness={0.25} />
+        <mesh position={[0, 0, -0.02]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.0128, 0.0116, 0.008, 22]} />
+          <meshPhysicalMaterial map={tex.copper} metalness={1} roughness={0.22} clearcoat={0.3} />
         </mesh>
-        <mesh position={[0, 0, -0.008]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.0015, 0.0017, 0.006, 12]} />
-          <meshStandardMaterial map={tex.brass} metalness={0.85} roughness={0.28} />
-        </mesh>
-        <mesh position={[0, 0, -0.006]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.00085, 0.00085, 0.016, 10]} />
+        <mesh position={[0, 0, 0.0065]} rotation={[Math.PI / 2, 0, 0]}>
+          <coneGeometry args={[0.0009, 0.008, 12]} />
           <meshStandardMaterial map={tex.steel} color={"#f7f8f8"} metalness={0.96} roughness={0.12} />
         </mesh>
-        <mesh position={[0, 0, 0.0032]} rotation={[Math.PI / 2, 0, 0]}>
-          <coneGeometry args={[0.00085, 0.0052, 12]} />
-          <meshStandardMaterial color={"#f4f7fb"} metalness={0.97} roughness={0.08} />
+        <mesh position={[0, 0, -0.006]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.0009, 0.0009, 0.02, 10]} />
+          <meshStandardMaterial map={tex.steel} color={"#f4f7fb"} metalness={0.96} roughness={0.14} />
         </mesh>
-        <mesh position={[0, 0.008, -0.046]} rotation={[Math.PI / 2.25, 0, 0]}>
-          <cylinderGeometry args={[0.0054, 0.0064, 0.034, 16]} />
-          <meshStandardMaterial color={"#16386a"} metalness={0.45} roughness={0.38} />
-        </mesh>
-        <mesh position={[0, 0.024, -0.098]} rotation={[Math.PI / 2.12, 0, 0]}>
-          <cylinderGeometry args={[0.012, 0.0135, 0.082, 20]} />
-          <meshStandardMaterial map={tex.grip} roughness={0.92} metalness={0.05} />
-        </mesh>
-        <mesh position={[0, 0.04, -0.146]} rotation={[Math.PI / 2.12, 0, 0]}>
-          <cylinderGeometry args={[0.0065, 0.0076, 0.028, 14]} />
-          <meshStandardMaterial map={tex.steel} metalness={0.82} roughness={0.26} />
+        <mesh position={[0.014, 0.018, -0.058]} rotation={[0.2, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[0.0042, 0.0048, 0.016, 12]} />
+          <meshPhysicalMaterial map={tex.copper} metalness={1} roughness={0.26} />
         </mesh>
       </>
     );
   }
 
-  if (proc === "Eletrodo Revestido") {
+  if (proc === "Eletrodo Revestido" && geo.head && geo.grip) {
     return (
       <>
-        <mesh position={[0.0055, 0, -0.012]} rotation={[0.15, 0, 0.4]}>
-          <boxGeometry args={[0.0032, 0.016, 0.022]} />
-          <meshStandardMaterial map={tex.copper} metalness={0.88} roughness={0.26} />
+        <mesh geometry={geo.head}>
+          <meshStandardMaterial color={"#3e444b"} metalness={0.55} roughness={0.38} />
         </mesh>
-        <mesh position={[-0.0055, 0, -0.012]} rotation={[-0.15, 0, -0.4]}>
-          <boxGeometry args={[0.0032, 0.016, 0.022]} />
-          <meshStandardMaterial map={tex.copper} metalness={0.88} roughness={0.26} />
+        <mesh geometry={geo.grip} position={[0, -0.078, -0.02]}>
+          <meshStandardMaterial color={"#1a1c20"} roughness={0.72} metalness={0.12} />
         </mesh>
-        <mesh position={[0, 0, -0.02]}>
-          <boxGeometry args={[0.018, 0.012, 0.016]} />
-          <meshStandardMaterial map={tex.brass} metalness={0.72} roughness={0.32} />
+        <mesh position={[0, 0.004, 0.01]}>
+          <boxGeometry args={[0.012, 0.0032, 0.02]} />
+          <meshPhysicalMaterial map={tex.copper} metalness={1} roughness={0.24} />
+        </mesh>
+        <mesh position={[0, -0.0035, 0.01]}>
+          <boxGeometry args={[0.012, 0.003, 0.02]} />
+          <meshPhysicalMaterial map={tex.copper} metalness={1} roughness={0.24} />
         </mesh>
         <mesh ref={rod} position={[0, 0, -0.048]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.0022, 0.00205, 0.09, 12]} />
+          <cylinderGeometry args={[0.00215, 0.00205, 0.09, 12]} />
           <meshStandardMaterial map={tex.flux} roughness={0.94} metalness={0.02} />
         </mesh>
-        <mesh position={[0, 0, -0.0012]} rotation={[Math.PI / 2, 0, 0]}>
-          <coneGeometry args={[0.0015, 0.0055, 10]} />
-          <meshStandardMaterial map={tex.steel} metalness={0.7} roughness={0.28} />
-        </mesh>
-        <mesh position={[0, 0.012, -0.078]} rotation={[Math.PI / 2.4, 0, 0]}>
-          <cylinderGeometry args={[0.013, 0.0145, 0.086, 18]} />
-          <meshStandardMaterial map={tex.grip} roughness={0.94} metalness={0.03} />
-        </mesh>
-        <mesh position={[0, 0.004, -0.042]} rotation={[Math.PI / 2.6, 0, 0]}>
-          <cylinderGeometry args={[0.008, 0.01, 0.02, 14]} />
-          <meshStandardMaterial color={"#1a120c"} roughness={0.7} metalness={0.15} />
+        <mesh position={[0.013, 0.01, -0.002]} rotation={[0.1, 0, 0.85]}>
+          <boxGeometry args={[0.005, 0.04, 0.008]} />
+          <meshStandardMaterial color={"#555c64"} metalness={0.5} roughness={0.4} />
         </mesh>
       </>
     );
   }
+
+  if (!geo.neck || !geo.handle || !geo.nozzle) return null;
 
   return (
     <>
-      <mesh position={[0, 0, -0.001]} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.00135, 0.0019, 0.014, 16]} />
-        <meshPhysicalMaterial map={tex.copper} color={"#e8a15a"} metalness={1} roughness={0.18} clearcoat={0.35} />
+      <mesh geometry={geo.neck}>
+        <meshStandardMaterial color={"#e4eaf0"} metalness={0.95} roughness={0.14} />
       </mesh>
-      <mesh ref={wire} position={[0, 0, 0.0062]} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.00055, 0.00055, 0.014, 8]} />
-        <meshStandardMaterial color={"#f4f1ea"} metalness={0.92} roughness={0.18} />
+      <mesh geometry={geo.handle}>
+        <meshStandardMaterial color={"#1b1d21"} roughness={0.46} metalness={0.18} />
       </mesh>
-      <mesh position={[0, 0, -0.016]} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.0092, 0.0104, 0.026, 32, 1, true]} />
-        <meshPhysicalMaterial map={tex.copper} metalness={1} roughness={0.2} clearcoat={0.4} side={THREE.DoubleSide} />
+      <mesh geometry={geo.nozzle} rotation={[Math.PI / 2, 0, 0]}>
+        <meshPhysicalMaterial map={tex.copper} metalness={1} roughness={0.2} clearcoat={0.25} side={THREE.DoubleSide} />
       </mesh>
-      <mesh position={[0, 0, -0.016]} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.0066, 0.0076, 0.022, 24, 1, true]} />
-        <meshStandardMaterial color={"#241610"} metalness={0.4} roughness={0.72} side={THREE.BackSide} />
+      <mesh ref={wire} position={[0, 0, 0.004]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.0006, 0.0006, 0.02, 8]} />
+        <meshStandardMaterial color={"#c4a574"} metalness={0.85} roughness={0.28} />
       </mesh>
-      <mesh position={[0, 0, -0.027]} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.0068, 0.0074, 0.008, 20]} />
-        <meshStandardMaterial color={"#2a211c"} metalness={0.35} roughness={0.62} />
-      </mesh>
-      <mesh position={[0, 0.007, -0.04]} rotation={[Math.PI / 2.35, 0, 0]}>
-        <cylinderGeometry args={[0.0044, 0.0052, 0.03, 14]} />
-        <meshStandardMaterial map={tex.copper} metalness={0.84} roughness={0.28} />
-      </mesh>
-      <mesh position={[0, 0.018, -0.062]} rotation={[Math.PI / 2.85, 0, 0]}>
-        <cylinderGeometry args={[0.0052, 0.0048, 0.026, 14]} />
-        <meshStandardMaterial color={"#141618"} metalness={0.55} roughness={0.4} />
-      </mesh>
-      <mesh position={[0, 0.036, -0.112]} rotation={[Math.PI / 2.15, 0, 0]}>
-        <cylinderGeometry args={[0.014, 0.0155, 0.086, 22]} />
-        <meshStandardMaterial map={tex.grip} roughness={0.93} metalness={0.04} />
-      </mesh>
-      <mesh position={[0, 0.02, -0.086]} rotation={[0.35, 0, 0]}>
-        <boxGeometry args={[0.01, 0.02, 0.03]} />
-        <meshStandardMaterial color={"#0c0c0c"} roughness={0.55} metalness={0.2} />
+      <mesh position={[0.014, 0.09, -0.026]}>
+        <boxGeometry args={[0.006, 0.018, 0.01]} />
+        <meshStandardMaterial color={"#c4372f"} roughness={0.4} metalness={0.1} />
       </mesh>
     </>
   );
@@ -1597,66 +1646,116 @@ function Shop({
   return (
     <>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
-        <planeGeometry args={[8, 8]} />
-        <meshStandardMaterial color={"#2a2724"} roughness={0.95} metalness={0.02} />
+        <planeGeometry args={[12, 12]} />
+        <meshStandardMaterial color={"#23262b"} roughness={0.92} metalness={0.08} />
       </mesh>
-      <mesh position={[0, 1.45, -1.05]} receiveShadow>
-        <boxGeometry args={[4.8, 2.9, 0.08]} />
-        <meshStandardMaterial color={"#3a342c"} roughness={0.92} metalness={0.04} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0.15]} receiveShadow>
+        <planeGeometry args={[2.4, 1.5]} />
+        <meshStandardMaterial color={"#3a4048"} roughness={0.55} metalness={0.35} />
       </mesh>
-      <mesh position={[1.25, 1.85, -1.0]}>
-        <planeGeometry args={[0.7, 0.42]} />
+      <mesh position={[0, 1.55, -2.15]} receiveShadow>
+        <boxGeometry args={[7.2, 3.2, 0.08]} />
+        <meshStandardMaterial color={"#2a3138"} roughness={0.78} metalness={0.18} />
+      </mesh>
+      {[-2.4, -1.6, -0.8, 0, 0.8, 1.6, 2.4].map((x) => (
+        <mesh key={x} position={[x, 1.55, -2.1]}>
+          <boxGeometry args={[0.04, 3.1, 0.02]} />
+          <meshStandardMaterial color={"#3d4650"} metalness={0.45} roughness={0.45} />
+        </mesh>
+      ))}
+      <mesh position={[-2.6, 1.4, -0.4]} rotation={[0, Math.PI / 2, 0]}>
+        <boxGeometry args={[3.4, 2.8, 0.08]} />
+        <meshStandardMaterial color={"#242a30"} roughness={0.84} metalness={0.12} />
+      </mesh>
+      <mesh position={[0.15, 2.42, 0.15]}>
+        <boxGeometry args={[1.35, 0.035, 0.14]} />
+        <meshStandardMaterial color={"#f7f3ea"} emissive={"#fff1d2"} emissiveIntensity={0.85} toneMapped={false} />
+      </mesh>
+      <mesh position={[1.7, 2.05, -2.08]}>
+        <planeGeometry args={[0.9, 0.48]} />
         <meshBasicMaterial color={"#ffe6c2"} toneMapped={false} />
       </mesh>
-      <mesh position={[0, TABLE_TOP - 0.012, 0]} receiveShadow castShadow>
-        <boxGeometry args={[1.35, 0.024, 0.78]} />
-        <meshStandardMaterial color={"#5c636b"} metalness={0.72} roughness={0.36} />
+
+      <mesh position={[0, TABLE_TOP - 0.02, 0]} receiveShadow castShadow>
+        <boxGeometry args={[1.7, 0.04, 0.92]} />
+        <meshStandardMaterial color={"#4e565e"} metalness={0.78} roughness={0.32} />
+      </mesh>
+      <mesh position={[0, TABLE_TOP - 0.008, 0]}>
+        <boxGeometry args={[1.72, 0.012, 0.94]} />
+        <meshStandardMaterial color={"#6a737c"} metalness={0.7} roughness={0.28} />
       </mesh>
       {[
-        [-0.58, 0.44, -0.32],
-        [0.58, 0.44, -0.32],
-        [-0.58, 0.44, 0.32],
-        [0.58, 0.44, 0.32],
+        [-0.72, 0.44, -0.38],
+        [0.72, 0.44, -0.38],
+        [-0.72, 0.44, 0.38],
+        [0.72, 0.44, 0.38],
       ].map((p) => (
         <mesh key={p.join()} position={p as [number, number, number]} castShadow>
-          <boxGeometry args={[0.05, 0.88, 0.05]} />
+          <boxGeometry args={[0.045, 0.88, 0.045]} />
           <meshStandardMaterial color={"#2c3034"} metalness={0.8} roughness={0.4} />
         </mesh>
       ))}
 
-      <group position={[-0.98, 0.42, 0.2]}>
+      <group position={[-1.15, 0.48, 0.15]}>
         <mesh castShadow>
-          <boxGeometry args={[0.4, 0.84, 0.52]} />
-          <meshStandardMaterial color={"#2a2e24"} metalness={0.35} roughness={0.55} />
+          <boxGeometry args={[0.46, 0.78, 0.58]} />
+          <meshStandardMaterial color={"#23282a"} metalness={0.4} roughness={0.48} />
+        </mesh>
+        <mesh position={[0, 0.4, 0]}>
+          <boxGeometry args={[0.48, 0.04, 0.6]} />
+          <meshStandardMaterial color={"#1a1e20"} metalness={0.3} roughness={0.5} />
         </mesh>
         {screen ? (
-          <mesh position={[0, 0.12, 0.262]}>
-            <planeGeometry args={[0.28, 0.14]} />
+          <mesh position={[0, 0.08, 0.292]}>
+            <planeGeometry args={[0.3, 0.14]} />
             <meshBasicMaterial map={screen} toneMapped={false} />
           </mesh>
         ) : null}
-        <mesh position={[0.12, 0.36, 0.27]}>
-          <sphereGeometry args={[0.012, 12, 12]} />
+        <mesh position={[0.14, 0.22, 0.3]}>
+          <sphereGeometry args={[0.01, 10, 10]} />
           <meshBasicMaterial color={"#e2a122"} toneMapped={false} />
+        </mesh>
+        <mesh position={[-0.16, 0.18, 0.3]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.018, 0.018, 0.02, 12]} />
+          <meshStandardMaterial color={"#111"} roughness={0.4} metalness={0.5} />
         </mesh>
       </group>
 
-      <group position={[0.95, 0.55, -0.35]}>
+      <group position={[1.15, 0.62, -0.55]}>
         <mesh castShadow>
-          <cylinderGeometry args={[0.09, 0.09, 1.1, 18]} />
-          <meshStandardMaterial color={"#d5dbe0"} metalness={0.88} roughness={0.22} />
+          <cylinderGeometry args={[0.1, 0.1, 1.15, 20]} />
+          <meshStandardMaterial color={"#d5dbe0"} metalness={0.9} roughness={0.22} />
         </mesh>
-        <mesh position={[0, 0.62, 0]}>
-          <cylinderGeometry args={[0.02, 0.02, 0.14, 10]} />
+        <mesh position={[0, 0.2, 0]}>
+          <cylinderGeometry args={[0.102, 0.102, 0.28, 20]} />
+          <meshStandardMaterial color={"#2f6b4a"} roughness={0.55} metalness={0.2} />
+        </mesh>
+        <mesh position={[0, 0.64, 0]}>
+          <cylinderGeometry args={[0.02, 0.02, 0.12, 10]} />
           <meshStandardMaterial color={"#9aa"} metalness={0.7} roughness={0.3} />
         </mesh>
         {gasTex ? (
-          <mesh position={[0, 0.08, 0.091]}>
+          <mesh position={[0, 0.05, 0.102]}>
             <planeGeometry args={[0.12, 0.16]} />
             <meshBasicMaterial map={gasTex} />
           </mesh>
         ) : null}
       </group>
+      <group position={[1.42, 0.5, -0.85]}>
+        <mesh castShadow>
+          <cylinderGeometry args={[0.08, 0.08, 0.95, 16]} />
+          <meshStandardMaterial color={"#8a3a2a"} roughness={0.5} metalness={0.25} />
+        </mesh>
+        <mesh position={[0, 0.52, 0]}>
+          <cylinderGeometry args={[0.016, 0.016, 0.1, 8]} />
+          <meshStandardMaterial color={"#888"} metalness={0.6} roughness={0.3} />
+        </mesh>
+      </group>
+
+      <mesh position={[-0.55, 0.08, 0.85]} rotation={[Math.PI / 2, 0, 0.4]}>
+        <torusGeometry args={[0.16, 0.012, 8, 18]} />
+        <meshStandardMaterial color={"#1a1c1e"} roughness={0.7} />
+      </mesh>
 
       {(view === "2G" || view === "3G") && (
         <mesh position={[0, view === "3G" ? 1.12 : 0.99, -0.03]} castShadow receiveShadow>
@@ -1671,14 +1770,14 @@ function Shop({
         </mesh>
       )}
 
-      <group position={[0.46, 0.96, 0.28]} rotation={[0.25, -0.5, 0.1]}>
+      <group position={[0.55, 0.98, 0.42]} rotation={[0.2, -0.4, 0.05]}>
         <mesh>
-          <sphereGeometry args={[0.055, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62]} />
-          <meshStandardMaterial color={"#1c2430"} roughness={0.55} metalness={0.25} side={THREE.DoubleSide} />
+          <sphereGeometry args={[0.06, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62]} />
+          <meshStandardMaterial color={"#1c2430"} roughness={0.5} metalness={0.25} side={THREE.DoubleSide} />
         </mesh>
-        <mesh position={[0, -0.01, 0.03]} rotation={[-0.5, 0, 0]}>
-          <boxGeometry args={[0.075, 0.034, 0.008]} />
-          <meshStandardMaterial color={"#14382c"} metalness={0.15} roughness={0.12} />
+        <mesh position={[0, -0.012, 0.028]} rotation={[-0.45, 0, 0]}>
+          <boxGeometry args={[0.08, 0.036, 0.008]} />
+          <meshStandardMaterial color={"#14382c"} metalness={0.2} roughness={0.15} />
         </mesh>
       </group>
     </>
